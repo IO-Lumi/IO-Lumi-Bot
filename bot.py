@@ -3,9 +3,13 @@ import os
 import aiohttp
 import discord
 from discord import app_commands
-from dotenv import load_dotenv
 
-load_dotenv()
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN")
 CONFIG_FILE = "configs.json"
 STATUS_FILE = "status.json"
@@ -53,7 +57,7 @@ class SetupModal(discord.ui.Modal, title="Настройка GitHub-бота"):
     )
     repo = discord.ui.TextInput(
         label="Репозиторий (владелец/название)",
-        placeholder="KIZO/mecta",
+        placeholder="IO-Lumi/Mecta",
         style=discord.TextStyle.short,
         required=True,
     )
@@ -63,21 +67,26 @@ class SetupModal(discord.ui.Modal, title="Настройка GitHub-бота"):
         style=discord.TextStyle.short,
         required=True,
     )
-    role_id = discord.ui.TextInput(
-        label="ID роли с доступом (0 = всем)",
+    role_ids = discord.ui.TextInput(
+        label="ID ролей через запятую (0 = всем)",
         default="0",
         style=discord.TextStyle.short,
         required=False,
     )
 
     async def on_submit(self, interaction: discord.Interaction):
-        role_val = self.role_id.value.strip() or "0"
-        if not role_val.isdigit():
-            await interaction.response.send_message(
-                "ID роли должен быть числом. Попробуй снова через `/setup`.",
-                ephemeral=True,
-            )
-            return
+        raw = self.role_ids.value.strip()
+        if not raw or raw == "0":
+            allowed_ids = []
+        else:
+            parts = [p.strip() for p in raw.split(",") if p.strip()]
+            if not all(p.isdigit() for p in parts):
+                await interaction.response.send_message(
+                    "ID ролей должны быть числами через запятую (или 0 для всех). Попробуй снова через `/setup`.",
+                    ephemeral=True,
+                )
+                return
+            allowed_ids = [int(p) for p in parts]
 
         save_config(
             interaction.guild_id,
@@ -85,11 +94,13 @@ class SetupModal(discord.ui.Modal, title="Настройка GitHub-бота"):
                 "github_token": self.github_token.value.strip(),
                 "repo": self.repo.value.strip(),
                 "workflow": self.workflow.value.strip(),
-                "allowed_role_id": int(role_val),
+                "allowed_role_ids": allowed_ids,
             },
         )
+        roles_info = ", ".join(f"`{r}`" for r in allowed_ids) if allowed_ids else "все участники"
         await interaction.response.send_message(
             f"Готово! Бот настроен на репозиторий `{self.repo.value.strip()}`.\n"
+            f"Доступ: {roles_info}.\n"
             f"Теперь доступны `/issue`, `/build` и `/status`.",
             ephemeral=True,
         )
@@ -123,10 +134,10 @@ tree = app_commands.CommandTree(bot)
 
 
 def has_access(interaction: discord.Interaction, cfg: dict) -> bool:
-    allowed_id = cfg.get("allowed_role_id", 0)
-    if allowed_id == 0:
+    allowed_ids = cfg.get("allowed_role_ids", [])
+    if not allowed_ids:
         return True
-    return any(role.id == allowed_id for role in interaction.user.roles)
+    return any(role.id in allowed_ids for role in interaction.user.roles)
 
 
 def gh_headers(token: str) -> dict:
@@ -271,5 +282,8 @@ async def build(interaction: discord.Interaction, branch: str = "main"):
                     f"Ошибка запуска ({resp.status}): ```{text[:500]}```"
                 )
 
+
+if not DISCORD_TOKEN:
+    raise RuntimeError("Не задана переменная окружения DISCORD_TOKEN")
 
 bot.run(DISCORD_TOKEN)
