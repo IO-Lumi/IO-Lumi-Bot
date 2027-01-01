@@ -505,6 +505,21 @@ async def help_cmd(interaction: discord.Interaction):
     await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
+def remove_legacy_tokens():
+    data = read_json(CONFIG_FILE, {})
+    changed = False
+    if isinstance(data, dict):
+        for guild_config in data.values():
+            if isinstance(guild_config, dict) and "github_token" in guild_config:
+                guild_config.pop("github_token", None)
+                changed = True
+    if changed:
+        write_json(CONFIG_FILE, data)
+        log.info("Removed legacy GitHub tokens from configs.json")
+
+
+remove_legacy_tokens()
+
 if not DISCORD_TOKEN:
     raise RuntimeError("DISCORD_TOKEN is missing. Create a .env file from .env.example.")
 if not GITHUB_TOKEN:
