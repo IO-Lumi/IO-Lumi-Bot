@@ -294,6 +294,10 @@ async def setup_cmd(
         await interaction.response.send_message("Только для администраторов.", ephemeral=True)
         return
     repo = repo.strip()
+    workflow = workflow.strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?", workflow):
+        await interaction.response.send_message("Имя workflow должно быть файлом, например build.yml.", ephemeral=True)
+        return
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
         await interaction.response.send_message("Формат репозитория: IO-Lumi/Mecta.", ephemeral=True)
         return
@@ -314,7 +318,7 @@ async def setup_cmd(
         "release_role_id": release_role.id if release_role else None,
         "manager_role_ids": managers,
         "issue_role_ids": issues,
-        "workflow": workflow.strip() or "build.yml",
+        "workflow": workflow or "build.yml",
     })
     save_config(interaction.guild_id, cfg)
     await interaction.response.send_message(
@@ -346,6 +350,9 @@ async def release_cmd(
         return
     files = [x for x in (file1, file2, file3, file4, file5) if x]
     names = [clean_name(x.filename) for x in files]
+    if not name.strip() or not notes.strip():
+        await interaction.response.send_message("Укажи название и описание релиза.", ephemeral=True)
+        return
     if any(x.size > MAX_FILE_SIZE for x in files) or len(set(names)) != len(names):
         await interaction.response.send_message("Максимум 5 файлов, до 100 МБ каждый; имена должны отличаться.", ephemeral=True)
         return
@@ -443,6 +450,13 @@ async def build_cmd(interaction: discord.Interaction, branch: str = "main"):
         return
     await interaction.response.defer(ephemeral=True, thinking=True)
     workflow = cfg.get("workflow", "build.yml")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?", workflow):
+        await interaction.followup.send("В /setup указано некорректное имя workflow.", ephemeral=True)
+        return
+    branch = branch.strip()
+    if not re.fullmatch(r"[A-Za-z0-9._/-]{1,100}", branch) or ".." in branch:
+        await interaction.followup.send("Некорректное имя ветки.", ephemeral=True)
+        return
     status, result = await gh(
         "POST", f"/repos/{cfg['repo']}/actions/workflows/{workflow}/dispatches",
         payload={"ref": branch.strip()},
@@ -518,11 +532,29 @@ def remove_legacy_tokens():
         log.info("Removed legacy GitHub tokens from configs.json")
 
 
-remove_legacy_tokens()
+@bot.event
+async def on_app_command_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
+    log.error("Slash command failed: %s", error, exc_info=error)
+    message = "Команда не выполнилась. Подробности записаны в журнал бота."
+    if isinstance(error, app_commands.MissingPermissions):
+        message = "Недостаточно прав для этой команды."
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(message, ephemeral=True)
+        else:
+            await interaction.response.send_message(message, ephemeral=True)
+    except discord.HTTPException:
+        log.exception("Could not send command error response")
 
-if not DISCORD_TOKEN:
-    raise RuntimeError("DISCORD_TOKEN is missing. Create a .env file from .env.example.")
-if not GITHUB_TOKEN:
-    log.warning("GITHUB_TOKEN is missing; GitHub commands will not work.")
 
-bot.run(DISCORD_TOKEN)
+def main():
+    remove_legacy_tokens()
+    if not DISCORD_TOKEN:
+        raise RuntimeError("DISCORD_TOKEN is missing. Add it to the host environment.")
+    if not GITHUB_TOKEN:
+        log.warning("GITHUB_TOKEN is missing; GitHub commands will not work.")
+    bot.run(DISCORD_TOKEN)
+
+
+if __name__ == "__main__":
+    main()
