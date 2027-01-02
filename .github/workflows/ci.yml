@@ -1,0 +1,29 @@
+name: Bot checks
+
+on:
+  push:
+    branches: ["main", "overhaul/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Compile Python files
+        run: python -m compileall -q .
+      - name: Import bot and validate command registration
+        env:
+          DISCORD_TOKEN: validation-placeholder
+          GITHUB_TOKEN: validation-placeholder
+        run: python -c "import bot; print('Loaded', len(bot.tree.get_commands()), 'slash commands')"
